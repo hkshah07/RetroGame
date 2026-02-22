@@ -1,0 +1,158 @@
+<!DOCTYPE html>
+<html lang="hi">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>HKS Brick Console Pro</title>
+    <link href="https://fonts.googleapis.com/css2?family=Press+Start+2P&display=swap" rel="stylesheet">
+    <style>
+        body { background: #2c3e50; display: flex; flex-direction: column; align-items: center; font-family: 'Press Start 2P', cursive; margin: 0; padding: 10px; touch-action: manipulation; }
+        .console-box { background: #0056b3; padding: 20px; border-radius: 30px; border: 6px solid #003d80; width: 340px; box-shadow: 0 15px 0 #002b5c; }
+        .layout-horizontal { display: flex; background: #9ca38f; border: 10px solid #222; padding: 8px; gap: 10px; border-radius: 5px; box-shadow: inset 0 0 20px rgba(0,0,0,0.5); }
+        .game-area { border: 2px solid #111; }
+        .side-panel { display: flex; flex-direction: column; gap: 12px; font-size: 8px; color: #111; width: 90px; position: relative; }
+        .hks-brand { position: absolute; bottom: 0; right: 0; font-size: 14px; font-weight: bold; color: rgba(0,0,0,0.5); }
+
+        .small-btns { display: flex; justify-content: space-between; margin: 15px 0; }
+        .s-group { text-align: center; cursor: pointer; }
+        .s-btn { width: 40px; height: 12px; background: #27ae60; border: 2px solid #1e8449; border-radius: 4px; margin-bottom: 5px; }
+        .s-label { font-size: 6px; color: #fff; }
+
+        .controls-layout { display: flex; justify-content: space-between; align-items: center; }
+        .d-pad { display: grid; grid-template-columns: repeat(3, 60px); gap: 5px; }
+        .btn { width: 60px; height: 60px; background: #f1c40f; border: 4px solid #d4ac0d; border-radius: 50%; 
+               cursor: pointer; box-shadow: 0 5px 0 #9e810a; display: flex; align-items: center; justify-content: center; font-size: 12px; }
+        .btn:active { transform: translateY(3px); box-shadow: 0 1px 0 #9e810a; }
+        .rotate-btn { width: 90px; height: 90px; background: #f1c40f; border-radius: 50%; border: 5px solid #d4ac0d; font-size: 10px; cursor: pointer; box-shadow: 0 6px 0 #9e810a; font-family: 'Press Start 2P'; }
+    </style>
+</head>
+<body>
+
+<div class="console-box">
+    <div class="layout-horizontal">
+        <div class="game-area"><canvas id="gameCanvas" width="200" height="340"></canvas></div>
+        <div class="side-panel">
+            <div>HI-SCORE<span id="hi" style="display:block;margin-top:5px">0</span></div>
+            <div>SCORE<span id="score" style="display:block;margin-top:5px">0</span></div>
+            <div>LVL<span id="lv" style="display:block;margin-top:5px">1</span></div>
+            <div class="hks-brand">HKS</div>
+        </div>
+    </div>
+
+    <div class="small-btns">
+        <div class="s-group" onclick="isPaused = !isPaused; beep(600,0.1);"><div class="s-btn"></div><div class="s-label">PAUSE</div></div>
+        <div class="s-group" onclick="location.reload();"><div class="s-btn" style="background:#e74c3c"></div><div class="s-label">EXIT</div></div>
+        <div class="s-group" onclick="soundOn = !soundOn;"><div class="s-btn" style="background:#9b59b6"></div><div class="s-label">SOUND</div></div>
+    </div>
+
+    <div class="controls-layout">
+        <div class="d-pad">
+            <div></div><button class="btn" id="upBtn">▲</button><div></div>
+            <button class="btn" id="leftBtn">◀</button>
+            <button class="btn" id="downBtn">▼</button>
+            <button class="btn" id="rightBtn">▶</button>
+        </div>
+        <button class="rotate-btn" id="rotateBtn">ROTATE<br>START</button>
+    </div>
+</div>
+
+<script>
+    const canvas = document.getElementById("gameCanvas");
+    const ctx = canvas.getContext("2d");
+    const grid = 20; const cols = 10; const rows = 17;
+    let gameState = "MENU", isPaused = false, soundOn = true, score = 0, hiScore = localStorage.getItem("hksHi") || 0;
+    let menuIdx = 0; const games = ["BRICK", "RACER", "SNAKE", "BLOCKS"];
+    document.getElementById("hi").innerText = hiScore;
+
+    const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    function beep(f, d, t="square") { if(!soundOn) return; const o = audioCtx.createOscillator(); const g = audioCtx.createGain(); o.type=t; o.frequency.value=f; o.connect(g); g.connect(audioCtx.destination); o.start(); g.gain.exponentialRampToValueAtTime(0.00001, audioCtx.currentTime+d); o.stop(audioCtx.currentTime+d); }
+
+    let keys = { left: false, right: false, up: false, down: false };
+    function bind(id, k) {
+        const b = document.getElementById(id);
+        b.onmousedown = b.ontouchstart = (e) => { e.preventDefault(); keys[k]=true; beep(400,0.05); if(gameState==="MENU") { if(k==="up") menuIdx=(menuIdx-1+4)%4; if(k==="down") menuIdx=(menuIdx+1)%4; } };
+        b.onmouseup = b.ontouchend = () => keys[k]=false;
+    }
+    bind("upBtn","up"); bind("downBtn","down"); bind("leftBtn","left"); bind("rightBtn","right");
+
+    document.getElementById("rotateBtn").onclick = () => {
+        if(gameState === "MENU") { score=0; gameState="PLAYING"; if(menuIdx===0) initBB(); else if(menuIdx===1) initRace(); else if(menuIdx===2) initSnake(); else initBlocks(); }
+        else if(menuIdx===3) rotatePiece();
+        beep(800, 0.05);
+    };
+
+    // --- GAME LOGICS ---
+    let ball, paddleX, bricks, snake, food, dir, obs, carX, piece, board;
+    function initBB() { paddleX=4; ball={x:5,y:15,dx:1,dy:-1}; bricks=[]; for(let i=0;i<20;i++) bricks.push({x:i%10,y:Math.floor(i/10)+1,a:true}); }
+    function initRace() { carX=4; obs=[]; }
+    function initSnake() { snake=[{x:5,y:8},{x:5,y:9}]; dir={x:0,y:-1}; spawnFood(); }
+    function spawnFood() { food={x:Math.floor(Math.random()*cols), y:Math.floor(Math.random()*rows)}; }
+    function initBlocks() { board=Array(rows).fill().map(()=>Array(cols).fill(0)); spawnPiece(); }
+    function spawnPiece() { const s=[[[1,1,1,1]],[[1,1],[1,1]],[[0,1,0],[1,1,1]],[[1,1,0],[0,1,1]]]; piece={x:3,y:0,shape:s[Math.floor(Math.random()*s.length)]}; if(checkCol(0,0)) gameState="MENU"; }
+    function rotatePiece() { const s=piece.shape; const n=s[0].map((_,i)=>s.map(r=>r[i]).reverse()); const old=piece.shape; piece.shape=n; if(checkCol(0,0)) piece.shape=old; }
+    function checkCol(dx,dy) { return piece.shape.some((r,y)=>r.some((v,x)=>{ let nx=piece.x+x+dx, ny=piece.y+y+dy; return v&&(nx<0||nx>=cols||ny>=rows||(ny>=0&&board[ny][nx])); })); }
+
+    function clearRows() {
+        for(let y=rows-1; y>=0; y--) {
+            if(board[y].every(v => v === 1)) {
+                board.splice(y, 1);
+                board.unshift(Array(cols).fill(0));
+                score += 100; beep(1000, 0.2, "sine"); y++; // एक्स्ट्रा पॉइंट्स + साउंड
+            }
+        }
+    }
+
+    function drawPixel(x,y) { ctx.fillStyle="#111"; ctx.fillRect(x*grid+1,y*grid+1,grid-2,grid-2); ctx.strokeRect(x*grid+4,y*grid+4,grid-8,grid-8); }
+
+    let tick = 0;
+    function loop() {
+        if(isPaused) return;
+        ctx.clearRect(0,0,canvas.width,canvas.height);
+        document.getElementById("score").innerText = score;
+        if(score > hiScore) { hiScore=score; localStorage.setItem("hksHi", hiScore); document.getElementById("hi").innerText=hiScore; }
+
+        if(gameState==="MENU") {
+            ctx.fillStyle="#111"; ctx.font="10px 'Press Start 2P'"; ctx.fillText("GAME SELECT", 20, 50);
+            games.forEach((g,i)=>ctx.fillText((i===menuIdx?"> ":"  ")+g, 20, 100+i*40));
+        } else {
+            tick++;
+            if(menuIdx===0) { // BRICK
+                if(keys.left&&paddleX>0) paddleX--; if(keys.right&&paddleX<cols-3) paddleX++;
+                ball.x+=ball.dx; ball.y+=ball.dy;
+                if(ball.x<=0||ball.x>=cols-1) { ball.dx*=-1; beep(300,0.02); }
+                if(ball.y<=0) { ball.dy*=-1; beep(300,0.02); }
+                if(ball.y===16&&ball.x>=paddleX&&ball.x<=paddleX+2) { ball.dy=-1; beep(600,0.05); }
+                bricks.forEach(b=>{ if(b.a&&ball.x===b.x&&ball.y===b.y){b.a=false; ball.dy*=-1; score+=10; beep(1200,0.05); }});
+                bricks.forEach(b=>{ if(b.a) drawPixel(b.x,b.y); });
+                drawPixel(paddleX,16); drawPixel(paddleX+1,16); drawPixel(paddleX+2,16); drawPixel(ball.x,ball.y);
+                if(ball.y>rows) { gameState="MENU"; beep(150,0.5,"sawtooth"); }
+            } else if(menuIdx===1) { // RACE
+                if(keys.left&&carX>1) carX--; if(keys.right&&carX<cols-2) carX++;
+                if(tick%10===0) obs.push({x:Math.floor(Math.random()*8)+1, y:0});
+                obs.forEach(o=>{ o.y++; drawPixel(o.x,o.y); if(o.y===14&&Math.abs(o.x-carX)<=1) { gameState="MENU"; beep(150,0.5); }});
+                drawPixel(carX,14); drawPixel(carX-1,15); drawPixel(carX+1,15); drawPixel(carX,16);
+                obs=obs.filter(o=>{ if(o.y>=rows){score+=5; return false;} return true;});
+            } else if(menuIdx===2) { // SNAKE
+                if(tick%3===0) {
+                    if(keys.left&&dir.x===0) dir={x:-1,y:0}; if(keys.right&&dir.x===0) dir={x:1,y:0};
+                    if(keys.up&&dir.y===0) dir={x:0,y:-1}; if(keys.down&&dir.y===0) dir={x:0,y:1};
+                    let h={x:snake[0].x+dir.x,y:snake[0].y+dir.y};
+                    if(h.x<0||h.x>=cols||h.y<0||h.y>=rows||snake.some(s=>s.x===h.x&&s.y===h.y)) { gameState="MENU"; beep(150,0.5); return; }
+                    snake.unshift(h); if(h.x===food.x&&h.y===food.y){ score+=50; spawnFood(); beep(1000,0.05); } else snake.pop();
+                }
+                snake.forEach(s=>drawPixel(s.x,s.y)); drawPixel(food.x,food.y);
+            } else if(menuIdx===3) { // BLOCKS (PUZZLE)
+                if(tick%4===0) {
+                    if(keys.left&&!checkCol(-1,0)) piece.x--; if(keys.right&&!checkCol(1,0)) piece.x++;
+                    if(!checkCol(0,1)) piece.y++;
+                    else { piece.shape.forEach((r,y)=>r.forEach((v,x)=>{if(v)board[piece.y+y][piece.x+x]=1;})); clearRows(); spawnPiece(); beep(400,0.05); }
+                }
+                board.forEach((r,y)=>r.forEach((v,x)=>{if(v)drawPixel(x,y);}));
+                piece.shape.forEach((r,y)=>r.forEach((v,x)=>{if(v)drawPixel(piece.x+x,piece.y+y);}));
+            }
+        }
+    }
+    setInterval(loop, 150);
+</script>
+</body>
+</html>
